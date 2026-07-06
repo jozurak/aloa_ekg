@@ -223,7 +223,7 @@
         //orderBy="$key" zaručí, že to bude usporiadané podľa timestampu.
         const response = await fetch(`${baseUrl}/measurements.json?orderBy="$key"&limitToLast=600`);
         
-        if (!response.ok) throw new Error("Nepodarilo sa pripojiť k databáze.");
+        if (!response.ok) throw new Error("Nepodarilo sa pripojiť k databázeeeeee.");
         
         const data = await response.json();
         if (!data) return;
