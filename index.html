@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🌿 Plant EKG Live Dashboard</title>
+  <!-- Chart.js knižnica pre grafy -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg-color: #0f172a;
+      --card-bg: #1e293b;
+      --accent-color: #10b981; /* Smaragdovo zelená */
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+    
+    body { 
+      background-color: var(--bg-color); 
+      color: var(--text-main); 
+      font-family: 'Inter', system-ui, -apple-system, sans-serif; 
+      margin: 0; 
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    h1 { 
+      color: var(--accent-color); 
+      margin-top: 40px;
+      margin-bottom: 10px;
+      font-size: 2.5rem;
+      text-shadow: 0 0 10px rgba(16, 185, 129, 0.3);
+    }
+    
+    p.subtitle {
+      color: var(--text-muted);
+      margin-bottom: 30px;
+    }
+
+    .config-card {
+      background: var(--card-bg);
+      padding: 20px 30px;
+      border-radius: 16px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+      display: flex;
+      gap: 15px;
+      align-items: center;
+      margin-bottom: 30px;
+      border: 1px solid rgba(255,255,255,0.05);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    input { 
+      padding: 12px 16px; 
+      border-radius: 8px; 
+      border: 1px solid #334155; 
+      background: #0f172a;
+      color: white;
+      outline: none; 
+      width: 320px; 
+      font-size: 14px;
+      transition: border-color 0.2s;
+    }
+    input:focus { border-color: var(--accent-color); }
+
+    button { 
+      padding: 12px 24px; 
+      background-color: var(--accent-color); 
+      color: #000; 
+      border: none; 
+      border-radius: 8px; 
+      cursor: pointer; 
+      font-weight: 700; 
+      font-size: 14px;
+      transition: all 0.2s;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    }
+    button:hover { 
+      background-color: #059669; 
+      transform: translateY(-2px);
+      box-shadow: 0 6px 16px rgba(16, 185, 129, 0.4);
+    }
+
+    .chart-container { 
+      width: 90%;
+      max-width: 1200px; 
+      background: var(--card-bg); 
+      padding: 30px; 
+      border-radius: 16px; 
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5); 
+      border: 1px solid rgba(255,255,255,0.05);
+      position: relative;
+    }
+
+    /* Kreslenie grafu (Canvas) */
+    canvas { width: 100% !important; height: 500px !important; }
+
+    #status {
+      position: absolute;
+      top: 15px;
+      right: 20px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: #ef4444; /* red default */
+    }
+    .dot.live { background-color: var(--accent-color); box-shadow: 0 0 8px var(--accent-color); }
+  </style>
+</head>
+<body>
+  
+  <h1>🌿 Plant EKG</h1>
+  <p class="subtitle">Živé merania zo senzora ADS1115 (Priemery zo sekúnd)</p>
+
+  <div class="config-card">
+    <input type="text" id="firebase-url" value="https://ekg-raslinky-default-rtdb.europe-west1.firebasedatabase.app" placeholder="Napr. https://moj-projekt.firebaseio.com" />
+    <button onclick="startFetching()">Spustiť Meranie</button>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 5px;">
+      <button onclick="fetchAllData()" style="background-color: #3b82f6; box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);">Zobraziť všetky dáta</button>
+      <span style="font-size: 11px; color: #ef4444; font-weight: bold; text-align: center;">⚠️ Počet použití obmedzený<br>(Môže trvať dlhšie)</span>
+    </div>
+  </div>
+
+  <div class="chart-container">
+    <div id="status"><div class="dot" id="status-dot"></div><span id="status-text">Odpojené</span></div>
+    <canvas id="ekgChart"></canvas>
+  </div>
+
+  <script>
+    let chart;
+    let fetchInterval;
+    
+    // Inicializácia grafu pomocou Chart.js
+    const ctx = document.getElementById('ekgChart').getContext('2d');
+    chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [{
+          label: 'Napätie (mV)',
+          data: [],
+          borderColor: '#10b981', // Smaragdová čiara
+          backgroundColor: 'rgba(16, 185, 129, 0.1)', // Jemná výplň pod čiarou
+          borderWidth: 2,
+          pointRadius: 0, // Vypnuté bodky kvôli veľkému množstvu dát
+          pointHoverRadius: 5,
+          tension: 0.3, // Zakrivenie čiary
+          fill: true
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: {
+           duration: 500 // plynulá animácia pri vkladaní nových dát
+        },
+        interaction: {
+          mode: 'index',
+          intersect: false,
+        },
+        scales: {
+          x: { 
+            ticks: { color: '#94a3b8', maxTicksLimit: 15 }, 
+            grid: { color: 'rgba(255,255,255,0.05)' } 
+          },
+          y: { 
+            ticks: { color: '#94a3b8' }, 
+            grid: { color: 'rgba(255,255,255,0.05)' },
+            title: { display: true, text: 'Nameraná hodnota', color: '#94a3b8' }
+          }
+        },
+        plugins: {
+          legend: { labels: { color: '#f8fafc', font: { size: 14 } } },
+          tooltip: {
+            backgroundColor: 'rgba(15, 23, 42, 0.9)',
+            titleColor: '#10b981',
+            bodyColor: '#fff',
+            borderColor: 'rgba(16, 185, 129, 0.2)',
+            borderWidth: 1
+          }
+        }
+      }
+    });
+
+    // Spustenie ťahania dát
+    async function startFetching() {
+      let baseUrl = document.getElementById('firebase-url').value.trim();
+      
+      // Vyčistenie URL ak zadá koncovku
+      baseUrl = baseUrl.replace(/\/$/, "").replace(/\/measurements\.json$/, "");
+      
+      if (!baseUrl || !baseUrl.startsWith("http")) {
+        return alert('Zadaj platnú Firebase URL (musí začínať na https://)');
+      }
+      
+      document.getElementById('status-dot').classList.add('live');
+      document.getElementById('status-dot').style.backgroundColor = ''; // Reset custom color if set
+      document.getElementById('status-text').innerText = 'Pripojené / Live update (každé 3 min)';
+
+      if (fetchInterval) clearInterval(fetchInterval);
+      
+      // Načítaj hneď prvýkrát a potom pravidelne podľa nastavenia (napr. každé 3 minúty = 180000ms)
+      fetchData(baseUrl);
+      fetchInterval = setInterval(() => fetchData(baseUrl), 180000);
+    }
+
+    // Samotné stiahnutie dát cez REST API z Firebase
+    async function fetchData(baseUrl) {
+      try {
+        // limitToLast = 600 získa posledných 600 hodnôt (čo je 10 minút záznamu z ESP32)
+        //orderBy="$key" zaručí, že to bude usporiadané podľa timestampu.
+        const response = await fetch(`${baseUrl}/measurements.json?orderBy="$key"&limitToLast=600`);
+        
+        if (!response.ok) throw new Error("Nepodarilo sa pripojiť k databáze.");
+        
+        const data = await response.json();
+        if (!data) return;
+        
+        const labels = [];
+        const values = [];
+        
+        // Objekty vo Firebase sú vrátené ako kľúč/hodnota
+        const keys = Object.keys(data).sort(); // zoradiť chronologicky podla času
+        
+        for (const key of keys) {
+           const timestamp = parseInt(key) * 1000; // ESP32 posiela epoch v sekundách, my potrebujeme ms pre JS
+           const date = new Date(timestamp);
+           labels.push(date.toLocaleTimeString('sk-SK')); // formát HH:MM:SS
+           values.push(data[key]);
+        }
+        
+        // Vlož dáta do grafu a aktualizuj
+        chart.data.labels = labels;
+        chart.data.datasets[0].data = values;
+        chart.update();
+
+      } catch (err) {
+        console.error("Chyba načítavania dát:", err);
+        document.getElementById('status-dot').classList.remove('live');
+        document.getElementById('status-dot').style.backgroundColor = '#ef4444';
+        document.getElementById('status-text').innerText = 'Chyba spojenia';
+      }
+    }
+
+    // Načítanie všetkých dát s podvzorkovaním (downsampling)
+    async function fetchAllData() {
+      let baseUrl = document.getElementById('firebase-url').value.trim();
+      baseUrl = baseUrl.replace(/\/$/, "").replace(/\/measurements\.json$/, "");
+      
+      if (!baseUrl || !baseUrl.startsWith("http")) {
+        return alert('Zadaj platnú Firebase URL (musí začínať na https://)');
+      }
+      
+      document.getElementById('status-dot').classList.add('live');
+      document.getElementById('status-dot').style.backgroundColor = '#3b82f6';
+      document.getElementById('status-text').innerText = 'Načítavam všetky dáta (prosím čakajte)...';
+
+      // Zastavíme pravidelné live sťahovanie
+      if (fetchInterval) clearInterval(fetchInterval);
+      
+      try {
+        // Získame úplne všetky dáta z databázy
+        const response = await fetch(`${baseUrl}/measurements.json?orderBy="$key"`);
+        
+        if (!response.ok) throw new Error("Nepodarilo sa pripojiť k databáze.");
+        
+        const data = await response.json();
+        if (!data) {
+          document.getElementById('status-text').innerText = 'Žiadne dáta v databáze.';
+          document.getElementById('status-dot').classList.remove('live');
+          return;
+        }
+        
+        const allKeys = Object.keys(data).sort(); // Zoradiť chronologicky podľa času
+        
+        // Podvzorkovanie (Downsampling) - vyberieme každý N-tý prvok
+        // Aby sme graf nepreťažili, obmedzíme počet bodov zhruba na 1000
+        const MAX_POINTS = 1000;
+        const step = Math.max(1, Math.ceil(allKeys.length / MAX_POINTS));
+        
+        const labels = [];
+        const values = [];
+        
+        for (let i = 0; i < allKeys.length; i += step) {
+           const key = allKeys[i];
+           const timestamp = parseInt(key) * 1000;
+           const date = new Date(timestamp);
+           
+           // Formát dátumu a času pre lepší prehľad vo všetkých dátach
+           const dateString = date.toLocaleDateString('sk-SK', { day: '2-digit', month: '2-digit', year: '2-digit' });
+           const timeString = date.toLocaleTimeString('sk-SK');
+           labels.push(`${dateString} ${timeString}`);
+           values.push(data[key]);
+        }
+        
+        // Vlož dáta do grafu a aktualizuj
+        chart.data.labels = labels;
+        chart.data.datasets[0].data = values;
+        chart.update();
+
+        document.getElementById('status-text').innerText = `Zobrazená celá história (vybraných ${labels.length} z ${allKeys.length} bodov)`;
+        document.getElementById('status-dot').classList.remove('live');
+        
+      } catch (err) {
+        console.error("Chyba načítavania dát:", err);
+        document.getElementById('status-dot').classList.remove('live');
+        document.getElementById('status-dot').style.backgroundColor = '#ef4444';
+        document.getElementById('status-text').innerText = 'Chyba spojenia';
+      }
+    }
+  </script>
+</body>
+</html>
